@@ -86,11 +86,11 @@ def _transform_jsearch_job(job: dict) -> dict:
         "description": _clean_html(job.get("job_description", "")),
         "excerpt": _clean_html(job.get("job_description", ""))[:300] + "...",
         "location": job.get("job_city", "") + ", " + job.get("job_country", "") if job.get("job_city") else job.get("job_country", "India"),
-        "publication_date": job.get("job_posted_at_datetime_utc", datetime.utcnow().isoformat()),
+        "publication_date": job.get("job_posted_at_datetime_utc") or datetime.utcnow().isoformat(),
         "skills_required": skills,
         "apply_url": job.get("job_apply_link", ""),
         "category": job.get("job_employment_type", ""),
-        "salary": job.get("job_min_salary", "") + " - " + job.get("job_max_salary", "") if job.get("job_min_salary") else "",
+        "salary": f"{job.get('job_min_salary')} - {job.get('job_max_salary')}" if job.get("job_min_salary") else "",
         "source": "JSearch",
         "source_region": "India",
     }
@@ -109,11 +109,11 @@ def _transform_adzuna_job(job: dict) -> dict:
         "description": _clean_html(job.get("description", "")),
         "excerpt": _clean_html(job.get("description", ""))[:300] + "...",
         "location": job.get("location", {}).get("display_name", "India"),
-        "publication_date": job.get("created", datetime.utcnow().isoformat()),
+        "publication_date": job.get("created") or datetime.utcnow().isoformat(),
         "skills_required": skills,
         "apply_url": job.get("redirect_url", ""),
         "category": job.get("contract_type", ""),
-        "salary": job.get("salary_min", "") + " - " + job.get("salary_max", "") if job.get("salary_min") else "",
+        "salary": f"{job.get('salary_min')} - {job.get('salary_max')}" if job.get("salary_min") else "",
         "source": "Adzuna",
         "source_region": "India",
     }
@@ -234,7 +234,7 @@ def fetch_recent_jobs(location: Optional[str] = None, keyword: Optional[str] = N
                 unique_jobs = [j for j in unique_jobs if loc_lower in j["location"].lower()]
 
         # Sort by publication date (newest first)
-        unique_jobs.sort(key=lambda x: x.get("publication_date", ""), reverse=True)
+        unique_jobs.sort(key=lambda x: x.get("publication_date") or "", reverse=True)
 
         # Limit results
         unique_jobs = unique_jobs[:50]  # Return up to 50 jobs
