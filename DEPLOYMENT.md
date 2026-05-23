@@ -4,7 +4,7 @@ Use this file to keep the public deployment URLs for project submissions, portfo
 
 ## Live URLs
 
-- Frontend (Vercel): `https://smarthire-ai.vercel.app`
+- Frontend (Vercel): `https://frontend-khaki-nine-96.vercel.app`
 - Backend (Render): `https://your-backend.onrender.com`
 
 Replace the Render URL after the backend is deployed.
@@ -20,7 +20,7 @@ OPENAI_API_KEY=your_openai_api_key
 JSEARCH_API_KEY=your_jsearch_rapidapi_key
 ADZUNA_APP_ID=your_adzuna_app_id
 ADZUNA_APP_KEY=your_adzuna_app_key
-CORS_ORIGINS=https://smarthire-ai.vercel.app
+CORS_ORIGINS=https://frontend-khaki-nine-96.vercel.app
 ```
 
 ### Frontend (Vercel)
@@ -50,14 +50,48 @@ VITE_API_URL=https://your-backend.onrender.com/api
    ```
 4. Deploy
 
-## Render Backend Deployment
+## Render Backend Deployment (Manual UI Setup)
 
-1. Create a new Web Service from your GitHub repo
-2. Set the root directory to `backend`
-3. Add all the backend environment variables listed above
-4. Set build command: `pip install -r requirements.txt`
-5. Set start command: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-6. Deploy
+**Follow these steps in the Render Dashboard - do NOT use render.yaml**
+
+1. **Create New Web Service:**
+   - Go to https://render.com/dashboard
+   - Click "New +" → "Web Service"
+   - Connect your GitHub repository `Akashowad/SmartHire-AI`
+   - Click "Connect"
+
+2. **Configure the Service:**
+   - **Name:** `smarthire-backend`
+   - **Environment:** `Python 3`
+   - **Build Command:** `pip install -r requirements.txt`
+   - **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
+   - **Instance Type:** Free tier (or paid if needed)
+
+3. **Set Root Directory** (Critical!):
+   - In "Advanced" settings, set **Root Directory:** `/backend`
+   - OR during creation, check "Use Path-based Deploy" and specify `/backend`
+
+4. **Add Environment Variables in Render Dashboard:**
+   ```
+   MONGO_URI=your_mongodb_connection_string
+   DB_NAME=smarthire
+   OPENAI_API_KEY=your_openai_key
+   JSEARCH_API_KEY=your_jsearch_rapidapi_key
+   ADZUNA_APP_ID=your_adzuna_app_id
+   ADZUNA_APP_KEY=your_adzuna_app_key
+   CORS_ORIGINS=https://frontend-khaki-nine-96.vercel.app
+   ```
+
+5. **Deploy:**
+   - Click "Create Web Service"
+   - Wait for build to complete (~3-5 minutes)
+   - Once deployed, copy your service URL (e.g., `https://smarthire-backend.onrender.com`)
+
+6. **Update Vercel with Backend URL:**
+   - Go to Vercel dashboard → SmartHire AI project
+   - Go to Settings → Environment Variables
+   - Add/Update: `VITE_API_URL=https://smarthire-backend.onrender.com/api`
+   - Trigger a redeploy of frontend
 
 ## API Keys Setup
 
