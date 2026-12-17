@@ -1,11 +1,9 @@
 import React, { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { Menu, X, Zap } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
 
 export default function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const { isAuthenticated } = useAuth();
   const location = useLocation();
 
   const navLinks = [
@@ -26,7 +24,7 @@ export default function Navbar() {
       background: 'var(--bg-surface)',
       borderBottom: '1px solid var(--border-light)',
     }}>
-      <div className="container flex-between" style={{ height: '68px' }}>
+      <div className="container navbar-inner flex-between" style={{ height: '68px' }}>
         <Link to="/" style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', textDecoration: 'none' }}>
           <div style={{
             width: '36px',
@@ -36,9 +34,9 @@ export default function Navbar() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            boxShadow: '0 4px 14px rgba(99, 102, 241, 0.4)',
+            boxShadow: '0 4px 14px rgba(34, 197, 94, 0.22)',
           }}>
-            <Zap size={18} color="var(--primary-green)" strokeWidth={2.5} />
+            <Zap size={18} color="#4ADE80" strokeWidth={2.5} />
           </div>
           <span style={{
             fontFamily: 'var(--font-display)',
@@ -83,20 +81,9 @@ export default function Navbar() {
         </div>
 
         <div className="hide-mobile flex" style={{ gap: '0.75rem', alignItems: 'center' }}>
-          {isAuthenticated ? (
-            <Link to="/dashboard" className="btn btn-primary btn-sm">
-              Dashboard
-            </Link>
-          ) : (
-            <>
-              <Link to="/login" className="btn btn-ghost btn-sm" style={{ color: 'var(--text-secondary)' }}>
-                Sign In
-              </Link>
-              <Link to="/signup" className="btn btn-primary btn-sm">
-                Get Started
-              </Link>
-            </>
-          )}
+          <Link to="/dashboard" className="btn btn-primary btn-sm">
+            Dashboard
+          </Link>
         </div>
 
         <button
@@ -130,20 +117,9 @@ export default function Navbar() {
               {link.label}
             </Link>
           ))}
-          {isAuthenticated ? (
-            <Link to="/dashboard" className="btn btn-primary" onClick={() => setMobileOpen(false)}>
-              Dashboard
-            </Link>
-          ) : (
-            <>
-              <Link to="/login" className="btn btn-ghost" onClick={() => setMobileOpen(false)}>
-                Sign In
-              </Link>
-              <Link to="/signup" className="btn btn-primary" onClick={() => setMobileOpen(false)}>
-                Get Started
-              </Link>
-            </>
-          )}
+          <Link to="/dashboard" className="btn btn-primary" onClick={() => setMobileOpen(false)}>
+            Dashboard
+          </Link>
         </div>
       )}
     </nav>

@@ -11,7 +11,7 @@ export async function extractTextFromPDF(file) {
         // Try to extract text from PDF structure
         const extracted = extractTextFromPDFContent(text);
         resolve(extracted);
-      } catch (err) {
+      } catch {
         // Fallback: try to get any readable text
         const text = e.target.result;
         const cleanText = text.replace(/[^\x20-\x7E\n\r\t]/g, ' ')

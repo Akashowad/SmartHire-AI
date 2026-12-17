@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from typing import List, Optional
 from datetime import datetime
 from bson import ObjectId
@@ -15,8 +15,12 @@ class JobSchema(BaseModel):
     skills_required: List[str]
     apply_url: Optional[str] = ""
     category: Optional[str] = ""
+    job_type: Optional[str] = ""
+    work_mode: Optional[str] = None
+    last_checked_at: Optional[str] = None
     salary: Optional[str] = ""
     source: Optional[str] = "Remotive"
+    provider: Optional[str] = None
     source_region: Optional[str] = "Global"
 
 class ResumeSchema(BaseModel):
@@ -27,6 +31,12 @@ class ResumeSchema(BaseModel):
     extracted_skills: List[str] = []
     education: List[str] = []
     experience: List[str] = []
+    is_fresher: bool = False
+    career_stage: Optional[str] = None
+
+class ResumeProfileUpdate(BaseModel):
+    extracted_skills: List[str]
+    is_fresher: bool
 
 class MatchSchema(BaseModel):
     id: Optional[str] = None
@@ -44,6 +54,34 @@ class CoverLetterRequest(BaseModel):
 class CoverLetterResponse(BaseModel):
     cover_letter: str
     email_template: str
+
+class TailorResumeRequest(BaseModel):
+    resume_text: str = Field(min_length=1, max_length=40000)
+    job_description: str = Field(default="", max_length=30000)
+    job_title: str = Field(min_length=1, max_length=300)
+    company: str = Field(default="", max_length=300)
+
+class TailorResumeResponse(BaseModel):
+    tailored_resume: str
+    summary: str
+    changes: List[str]
+    ai_powered: bool = True
+
+class TailoredResumeSaveRequest(BaseModel):
+    job_id: str = Field(min_length=1, max_length=500)
+    job_title: str = Field(min_length=1, max_length=300)
+    company: str = Field(default="", max_length=300)
+    content: str = Field(min_length=1, max_length=40000)
+
+class TailoredResumeSchema(BaseModel):
+    id: str
+    user_id: str
+    resume_id: str
+    job_id: str
+    job_title: str
+    company: str = ""
+    content: str
+    updated_at: datetime
 
 class RecommendationResponse(BaseModel):
     why_matches: str

@@ -30,7 +30,7 @@ export default class ErrorBoundary extends React.Component {
             <p className="text-secondary mt-2">
               We encountered an unexpected error. Our team has been notified.
             </p>
-            {process.env.NODE_ENV === 'development' && this.state.error && (
+            {import.meta.env.DEV && this.state.error && (
               <pre
                 className="mt-3"
                 style={{

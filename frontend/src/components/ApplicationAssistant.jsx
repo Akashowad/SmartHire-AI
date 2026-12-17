@@ -39,10 +39,18 @@ const buildFallbackAIData = (job, resumeText = '') => {
   };
 };
 
-export default function ApplicationAssistant({ job, resumeText, onClose }) {
+export default function ApplicationAssistant({ job, resumeText, resumeId, onClose }) {
   const [loading, setLoading] = useState(true);
   const [aiData, setAiData] = useState(null);
   const [copied, setCopied] = useState(null);
+  const [activeTab, setActiveTab] = useState('assist');
+  const [draftText, setDraftText] = useState(resumeText || '');
+  const [tailoring, setTailoring] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [draftError, setDraftError] = useState('');
+  const [tailoringResult, setTailoringResult] = useState(null);
+  const [savedAt, setSavedAt] = useState(null);
+  const [draftSaved, setDraftSaved] = useState(false);
 
   useEffect(() => {
     const fetchAI = async () => {
@@ -63,6 +71,82 @@ export default function ApplicationAssistant({ job, resumeText, onClose }) {
     fetchAI();
   }, [job, resumeText]);
 
+  useEffect(() => {
+    let cancelled = false;
+    setDraftText(resumeText || '');
+    setSavedAt(null);
+    setDraftSaved(false);
+    setTailoringResult(null);
+    setDraftError('');
+    if (!resumeId || !job?.id) return () => { cancelled = true; };
+
+    apiClient(`/resumes/${encodeURIComponent(resumeId)}/tailored?job_id=${encodeURIComponent(job.id)}`)
+      .then((saved) => {
+        if (cancelled || !saved) return;
+        setDraftText(saved.content);
+        setSavedAt(saved.updated_at);
+        setDraftSaved(true);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [resumeId, job?.id, resumeText]);
+
+  const generateTailoredDraft = async () => {
+    setTailoring(true);
+    setDraftError('');
+    try {
+      const result = await apiClient('/ai/tailor-resume', {
+        method: 'POST',
+        body: {
+          resume_text: draftText || resumeText,
+          job_title: job.title || 'Selected role',
+          company: job.company || '',
+          job_description: job.description || job.excerpt || '',
+        },
+      });
+      setDraftText(result.tailored_resume);
+      setTailoringResult(result);
+      setDraftSaved(false);
+    } catch (err) {
+      setDraftError(err.message || 'Could not create an AI tailored draft. You can still edit the text below.');
+    } finally {
+      setTailoring(false);
+    }
+  };
+
+  const saveTailoredDraft = async () => {
+    if (!resumeId || !draftText.trim()) return;
+    setSavingDraft(true);
+    setDraftError('');
+    try {
+      const saved = await apiClient(`/resumes/${encodeURIComponent(resumeId)}/tailored`, {
+        method: 'POST',
+        body: {
+          job_id: job.id,
+          job_title: job.title || 'Selected role',
+          company: job.company || '',
+          content: draftText,
+        },
+      });
+      setSavedAt(saved.updated_at);
+      setDraftSaved(true);
+    } catch (err) {
+      setDraftError(err.message || 'Could not save this job-specific draft.');
+    } finally {
+      setSavingDraft(false);
+    }
+  };
+
+  const downloadDraft = () => {
+    const file = new Blob([draftText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${(job.title || 'tailored-resume').replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '').toLowerCase()}-resume.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const copyToClipboard = (text, type) => {
     navigator.clipboard.writeText(text);
     setCopied(type);
@@ -82,7 +166,12 @@ export default function ApplicationAssistant({ job, resumeText, onClose }) {
             <p className="text-secondary" style={{ fontSize: '1.1rem' }}>Strategy for <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{job.title}</span> at {job.company}</p>
         </div>
 
-        {loading ? (
+        <div className="assistant-tabs" role="tablist" aria-label="Application tools">
+          <button type="button" role="tab" aria-selected={activeTab === 'assist'} className={activeTab === 'assist' ? 'assistant-tab active' : 'assistant-tab'} onClick={() => setActiveTab('assist')}>Application advice</button>
+          <button type="button" role="tab" aria-selected={activeTab === 'resume'} className={activeTab === 'resume' ? 'assistant-tab active' : 'assistant-tab'} onClick={() => setActiveTab('resume')}>Tailor resume</button>
+        </div>
+
+        {activeTab === 'assist' ? (loading ? (
           <div className="flex-col flex-center gap-2" style={{ minHeight: '400px' }}>
             <div className="spinner" style={{ width: '50px', height: '50px', borderWidth: '5px' }}></div>
             <p className="text-secondary">Generating tailored application materials...</p>
@@ -134,6 +223,54 @@ export default function ApplicationAssistant({ job, resumeText, onClose }) {
         ) : (
           <div className="glass-panel text-center" style={{ padding: '4rem' }}>
             <p className="text-danger">Failed to connect with AI services.</p>
+          </div>
+        )) : (
+          <div className="resume-studio">
+            <div className="resume-studio-intro">
+              <div>
+                <h3>Tailor your resume for this role</h3>
+                <p>Get a job-specific draft, edit it here, then save it separately from your original resume.</p>
+              </div>
+              <button type="button" className="btn btn-primary" onClick={generateTailoredDraft} disabled={tailoring || !draftText.trim()}>
+                {tailoring ? 'Preparing draft…' : 'Get AI suggestions'}
+              </button>
+            </div>
+
+            <div className="resume-editor-note" role="note">
+              When you request suggestions, your current draft and this job description are sent to the configured AI provider. It is instructed to use facts from your resume only. Review every change before saving; your uploaded original stays unchanged.
+            </div>
+
+            {tailoringResult && (
+              <div className={tailoringResult.ai_powered ? "resume-ai-summary" : "resume-ai-summary resume-local-fallback"} role="status">
+                <strong>{tailoringResult.summary}</strong>
+                {!tailoringResult.ai_powered && <p>These are local keyword suggestions, not an AI rewrite. The uploaded resume text and claims were left unchanged.</p>}
+                {tailoringResult.changes?.length > 0 && <ul>{tailoringResult.changes.map((change, index) => <li key={index}>{change}</li>)}</ul>}
+              </div>
+            )}
+
+            {draftError && <p className="resume-editor-error" role="alert">{draftError}</p>}
+
+            <label className="resume-editor-label" htmlFor="tailored-resume-content">Editable resume draft</label>
+            <textarea
+              id="tailored-resume-content"
+              className="resume-editor-textarea"
+              value={draftText}
+              onChange={(event) => { setDraftText(event.target.value); setDraftSaved(false); }}
+              spellCheck="true"
+            />
+
+            <div className="resume-editor-actions">
+              <button type="button" className="btn btn-secondary" onClick={() => { setDraftText(resumeText || ''); setDraftSaved(false); setTailoringResult(null); }}>
+                Restore uploaded resume
+              </button>
+              <div className="resume-editor-actions-right">
+                {draftSaved && <span className="resume-saved-status">Saved for this job{savedAt ? ` · ${new Date(savedAt).toLocaleString()}` : ''}</span>}
+                <button type="button" className="btn btn-secondary" onClick={downloadDraft} disabled={!draftText.trim()}>Download .txt</button>
+                <button type="button" className="btn btn-primary" onClick={saveTailoredDraft} disabled={savingDraft || tailoring || !draftText.trim() || !resumeId}>
+                  {savingDraft ? 'Saving…' : 'Save tailored version'}
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

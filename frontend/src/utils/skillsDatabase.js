@@ -61,21 +61,21 @@ export function detectSkills(text) {
   const lowerText = text.toLowerCase();
 
   TECH_SKILLS.forEach(skill => {
+    const normalizedSkill = skill.trim();
+    if (!normalizedSkill) return;
     // Check for exact match or common variations
-    const variations = [skill.toLowerCase()];
-    if (skill.includes('.')) variations.push(skill.toLowerCase().replace(/\./g, ''));
-    if (skill.includes(' ')) variations.push(skill.toLowerCase().replace(/ /g, ''));
-    if (skill.includes('/')) {
-      variations.push(...skill.toLowerCase().split('/').map(s => s.trim()));
+    const variations = [normalizedSkill.toLowerCase()];
+    if (normalizedSkill.includes('.')) variations.push(normalizedSkill.toLowerCase().replace(/\./g, ''));
+    if (normalizedSkill.includes(' ')) variations.push(normalizedSkill.toLowerCase().replace(/ /g, ''));
+    if (normalizedSkill.includes('/')) {
+      variations.push(...normalizedSkill.toLowerCase().split('/').map(s => s.trim()));
     }
 
     for (const v of variations) {
-      // Use word boundary matching for short skills
-      if (v.length <= 3) {
-        const regex = new RegExp(`\\b${v}\\b`, 'i');
-        if (regex.test(text)) { found.add(skill); break; }
-      } else if (lowerText.includes(v)) {
-        found.add(skill);
+      const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const exactSkill = new RegExp(`(^|[^a-z0-9])${escaped}(?=$|[^a-z0-9])`, 'i');
+      if (exactSkill.test(lowerText)) {
+        found.add(normalizedSkill);
         break;
       }
     }

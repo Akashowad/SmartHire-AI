@@ -1,5 +1,6 @@
+/* eslint-disable react-refresh/only-export-components */
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { apiClient, MOCK_JOBS } from '../api';
+import { apiClient, fetchRealJobs } from '../api';
 
 const AppContext = createContext();
 
@@ -40,19 +41,27 @@ export const AppProvider = ({ children }) => {
       if (filters.minSalary) params.set('minSalary', filters.minSalary);
 
       const data = await apiClient(`/jobs/?${params.toString()}`);
-      setJobs(data);
+      if (Array.isArray(data) && data.length > 0) {
+        setJobs(data);
+        return;
+      }
+
+      const liveJobs = await fetchRealJobs(keyword, location, filters);
+      setJobs(liveJobs);
+      if (liveJobs.length === 0) {
+        setError('No real jobs found from live sources. Try a broader keyword like React, Python, or remote.');
+      }
     } catch (err) {
-      console.warn('Backend unavailable, using mock data:', err);
-      // Fallback to mock data
-      const filteredJobs = MOCK_JOBS.filter(job => {
-        const matchesKeyword = !keyword || job.title.toLowerCase().includes(keyword.toLowerCase()) || job.tags.some(tag => tag.toLowerCase().includes(keyword.toLowerCase()));
-        const matchesLocation = !location || job.location.toLowerCase().includes(location.toLowerCase());
-        const matchesJobType = !filters.jobType || job.job_type?.toLowerCase() === filters.jobType.toLowerCase();
-        const matchesMinSalary = !filters.minSalary || (job.salary_max && job.salary_max >= filters.minSalary);
-        return matchesKeyword && matchesLocation && matchesJobType && matchesMinSalary;
-      });
-      setJobs(filteredJobs);
-      setError('Using offline data - backend unavailable');
+      console.warn('Backend unavailable, trying browser live job sources:', err);
+      try {
+        const liveJobs = await fetchRealJobs(keyword, location, filters);
+        setJobs(liveJobs);
+        setError(liveJobs.length > 0 ? null : 'No real jobs found from live sources. Try a broader keyword like React, Python, or remote.');
+      } catch (liveErr) {
+        console.error('Live job sources unavailable:', liveErr);
+        setJobs([]);
+        setError('Live job sources are unavailable right now. Please check your internet/API configuration and try again.');
+      }
     } finally {
       setLoading(false);
     }

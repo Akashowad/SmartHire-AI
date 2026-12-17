@@ -1,4 +1,4 @@
-import { detectSkills } from './skillsDatabase';
+import { detectSkills, TECH_SKILLS } from './skillsDatabase';
 
 // ─── Industrial Matching Engine ───
 // Implements TF-IDF + keyword overlap + semantic skill matching
@@ -62,24 +62,29 @@ function cosineSimilarity(vecA, vecB) {
   return dot / (Math.sqrt(magA) * Math.sqrt(magB));
 }
 
-function skillOverlapScore(resumeSkills, jobText) {
-  if (!resumeSkills || resumeSkills.length === 0) return 0;
-
-  const jobTokens = new Set(tokenize(jobText));
-  let matched = 0;
-
-  for (const skill of resumeSkills) {
-    const skillTokens = tokenize(skill);
-    // A skill matches if any of its tokens appear in the job
-    const hasMatch = skillTokens.some(t => jobTokens.has(t));
-    if (hasMatch) matched++;
-  }
-
-  return matched / resumeSkills.length;
+function normalizeSkill(skill) {
+  const raw = String(skill || '').toLowerCase().trim();
+  const compact = raw.replace(/[.#+'\s-]/g, '');
+  const aliases = {
+    js: 'javascript', node: 'nodejs', nodejs: 'nodejs', ts: 'typescript',
+    k8s: 'kubernetes', 'scikitlearn': 'scikitlearn', postgres: 'postgresql',
+    'c#': 'csharp', csharp: 'csharp', 'c++': 'cplusplus', cplusplus: 'cplusplus',
+  };
+  return aliases[raw] || aliases[compact] || compact;
 }
 
-function experienceScore(resumeYears, jobText) {
-  const jobTokens = tokenize(jobText);
+function skillOverlapScore(resumeSkills, jobSkills, jobText) {
+  if (!resumeSkills.length) return 0;
+  const normalizedResume = new Set(resumeSkills.map(normalizeSkill));
+  const requiredSkills = jobSkills.length ? jobSkills : detectSkills(jobText);
+  if (!requiredSkills.length) return 0;
+  const normalizedRequired = [...new Set(requiredSkills.map(normalizeSkill).filter(Boolean))];
+  if (!normalizedRequired.length) return 0;
+  const matched = normalizedRequired.filter(skill => normalizedResume.has(skill));
+  return matched.length / normalizedRequired.length;
+}
+
+function experienceScore(resumeData, jobText, roleText) {
   const reqPatterns = [
     /(\d+)\+?\s*years?\s+(?:of\s+)?experience/i,
     /minimum\s+(\d+)\s*years?/i,
@@ -96,16 +101,26 @@ function experienceScore(resumeYears, jobText) {
     }
   }
 
-  if (requiredYears === 0) return 0.5; // Neutral if not specified
+  const isFresher = resumeData.is_fresher === true || resumeData.career_stage === 'fresher';
+  const entryLevel = /\b(intern(ship)?|fresher|graduate|new grad|entry[ -]?level|junior|trainee|apprentice)\b/i.test(roleText);
+  let score;
 
-  if (resumeYears >= requiredYears) {
-    // Bonus for exceeding, capped at 1.0
-    return Math.min(1.0, 0.7 + (resumeYears - requiredYears) * 0.05);
+  if (isFresher) {
+    if (entryLevel) score = 1;
+    else if (requiredYears === 0) score = 0.85;
+    else if (requiredYears <= 1) score = 0.7;
+    else if (requiredYears <= 2) score = 0.45;
+    else score = 0.15;
   } else {
-    // Penalty for missing
-    const gap = requiredYears - resumeYears;
-    return Math.max(0, 0.7 - gap * 0.15);
+    const resumeYears = Number(resumeData.experience_years) || 0;
+    if (requiredYears === 0) score = 0.75;
+    else if (resumeYears >= requiredYears) {
+      score = Math.min(1.0, 0.7 + (resumeYears - requiredYears) * 0.05);
+    } else {
+      score = Math.max(0, 0.7 - (requiredYears - resumeYears) * 0.15);
+    }
   }
+  return { score, requiredYears, entryLevel };
 }
 
 export function calculateMatchScore(resumeData, job) {
@@ -113,6 +128,8 @@ export function calculateMatchScore(resumeData, job) {
 
   const resumeText = `${resumeData.text_content || ''} ${(resumeData.extracted_skills || []).join(' ')}`;
   const jobText = `${job.title || ''} ${job.description || ''} ${job.excerpt || ''} ${(job.tags || []).join(' ')}`;
+  const roleText = `${job.title || ''} ${job.category || ''} ${job.job_type || ''} ${(job.tags || []).join(' ')}`;
+  const isFresher = resumeData.is_fresher === true || resumeData.career_stage === 'fresher';
 
   const resumeTokens = tokenize(resumeText);
   const jobTokens = tokenize(jobText);
@@ -127,22 +144,35 @@ export function calculateMatchScore(resumeData, job) {
   const tfidfScore = cosineSimilarity(resumeTFIDF, jobTFIDF);
 
   // Skill overlap
-  const resumeSkills = resumeData.extracted_skills || detectSkills(resumeText);
-  const skillScore = skillOverlapScore(resumeSkills, jobText);
+  const resumeSkills = [...new Set([
+    ...(resumeData.extracted_skills || []),
+    ...detectSkills(resumeText),
+  ])];
+  const knownSkills = new Set([...TECH_SKILLS].map(normalizeSkill));
+  const declaredSkills = [...(job.skills_required || []), ...(job.tags || [])]
+    .filter((skill) => knownSkills.has(normalizeSkill(skill)));
+  const canonicalSkills = new Map();
+  [...declaredSkills, ...detectSkills(jobText)].forEach((skill) => {
+    const key = normalizeSkill(skill);
+    if (key && !canonicalSkills.has(key)) canonicalSkills.set(key, skill);
+  });
+  const jobSkills = [...canonicalSkills.values()];
+  const skillScore = skillOverlapScore(resumeSkills, jobSkills, jobText);
 
   // Experience match
-  const expScore = experienceScore(resumeData.experience_years || 0, jobText);
+  const experienceFit = experienceScore(resumeData, jobText, roleText);
+  const expScore = experienceFit.score;
 
   // Title relevance bonus
-  const resumeSkillsLower = resumeSkills.map(s => s.toLowerCase());
+  const resumeSkillsLower = resumeSkills.map(normalizeSkill);
   const jobTitleLower = (job.title || '').toLowerCase();
-  const titleBonus = resumeSkillsLower.some(s => jobTitleLower.includes(s)) ? 0.1 : 0;
+  const titleBonus = resumeSkillsLower.some(skill => skill && normalizeSkill(jobTitleLower).includes(skill)) ? 1 : 0;
 
   // Weighted combination
   const weights = {
-    tfidf: 0.35,
-    skills: 0.40,
-    experience: 0.20,
+    tfidf: 0.25,
+    skills: 0.55,
+    experience: 0.15,
     title: 0.05,
   };
 
@@ -162,12 +192,20 @@ export function calculateMatchScore(resumeData, job) {
       skills: Math.round(skillScore * 100),
       experience: Math.round(expScore * 100),
       titleBonus: Math.round(titleBonus * 100),
+      requiredSkillCount: new Set(jobSkills.map(normalizeSkill).filter(Boolean)).size,
     },
-    matchedSkills: resumeSkills.filter(s =>
-      tokenize(jobText).some(t => s.toLowerCase().includes(t) || t.includes(s.toLowerCase()))
-    ),
-    missingSkills: resumeSkills.filter(s =>
-      !tokenize(jobText).some(t => s.toLowerCase().includes(t) || t.includes(s.toLowerCase()))
-    ),
+    matchedSkills: jobSkills.filter(skill => resumeSkillsLower.includes(normalizeSkill(skill))),
+    missingSkills: jobSkills.filter(skill => !resumeSkillsLower.includes(normalizeSkill(skill))),
+    career_stage: isFresher ? 'fresher' : (resumeData.career_stage || 'experienced'),
+    entry_level_fit: isFresher && experienceFit.entryLevel,
+    experience_note: isFresher
+      ? (experienceFit.entryLevel
+        ? 'The listing mentions internship, graduate, junior, or entry-level work.'
+        : (experienceFit.requiredYears > 0
+          ? `The listing asks for ${experienceFit.requiredYears}+ years of experience.`
+          : 'No experience requirement was detected in the listing text.'))
+      : (experienceFit.requiredYears === 0
+        ? 'The listing does not state a years-of-experience requirement.'
+        : `The listing asks for ${experienceFit.requiredYears}+ years of experience.`),
   };
 }

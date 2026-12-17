@@ -1,6 +1,6 @@
 import React from 'react';
 import { Analytics } from "@vercel/analytics/react";
-import { Routes, Route } from 'react-router-dom';
+import { Navigate, Routes, Route } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppProvider } from './context/AppContext';
 import Layout from './components/Layout';
@@ -15,6 +15,11 @@ import Dashboard from './pages/Dashboard';
 import Bookmarks from './pages/Bookmarks';
 import './index.css';
 
+function ProtectedRoute({ children }) {
+  const token = localStorage.getItem('smarthire_token');
+  return token ? children : <Navigate to="/login" replace />;
+}
+
 function App() {
   return (
     <AuthProvider>
@@ -27,8 +32,8 @@ function App() {
           <Route path="/contact" element={<Layout><Contact /></Layout>} />
           <Route path="/login" element={<Layout><Login /></Layout>} />
           <Route path="/signup" element={<Layout><Signup /></Layout>} />
-          <Route path="/dashboard" element={<Layout><Dashboard /></Layout>} />
-          <Route path="/bookmarks" element={<Layout><Bookmarks /></Layout>} />
+          <Route path="/dashboard" element={<Layout><ProtectedRoute><Dashboard /></ProtectedRoute></Layout>} />
+          <Route path="/bookmarks" element={<Layout><ProtectedRoute><Bookmarks /></ProtectedRoute></Layout>} />
           <Route path="*" element={<Layout><Home /></Layout>} />
         </Routes>
         <Analytics />

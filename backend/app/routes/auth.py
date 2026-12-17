@@ -44,7 +44,8 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
     user = await db.users.find_one({"username": username})
     if user is None:
         raise credentials_exception
-    return UserSchema(**user)
+    user["id"] = str(user["_id"])
+    return user
 
 @router.post("/signup", response_model=TokenResponse)
 async def signup(request: SignupRequest):
@@ -66,6 +67,8 @@ async def signup(request: SignupRequest):
         
         access_token = create_access_token(data={"sub": request.username})
         return TokenResponse(access_token=access_token, user={"id": user_data["id"], "username": request.username, "email": request.email})
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -80,5 +83,5 @@ async def login(request: LoginRequest):
     return TokenResponse(access_token=access_token, user={"id": str(user["_id"]), "username": user["username"], "email": user["email"]})
 
 @router.get("/me")
-async def read_users_me(current_user: UserSchema = Depends(get_current_user)):
-    return {"id": current_user.id, "username": current_user.username, "email": current_user.email}
+async def read_users_me(current_user: dict = Depends(get_current_user)):
+    return {"id": current_user["id"], "username": current_user["username"], "email": current_user["email"]}

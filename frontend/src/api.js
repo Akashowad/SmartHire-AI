@@ -1,12 +1,15 @@
-import { extractTextFromFile } from './utils/pdfParser';
-import { detectSkills, detectEducation, detectExperienceYears } from './utils/skillsDatabase';
-import { calculateMatchScore } from './utils/matchingEngine';
-
-const MOCK_DELAY = 400;
-const wait = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-
 const daysAgo = (days) => new Date(Date.now() - days * 86400000).toISOString();
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+const inferWorkMode = (text, remote = false) => {
+  if (remote) return 'Remote';
+  if (/\bhybrid\b/i.test(text || '')) return 'Hybrid';
+  if (/\b(remote|work from home|work-from-home|wfh)\b/i.test(text || '')) return 'Remote';
+  if (/\b(on[ -]?site|in[ -]?office|office[ -]?based)\b/i.test(text || '')) return 'On-site';
+  return '';
+};
+const RAW_API_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api';
+const BASE_URL = RAW_API_URL.replace(/\/$/, '').endsWith('/api')
+  ? RAW_API_URL.replace(/\/$/, '')
+  : `${RAW_API_URL.replace(/\/$/, '')}/api`;
 
 const INDIAN_OPPORTUNITIES = [
   {
@@ -141,21 +144,6 @@ const INDIAN_OPPORTUNITIES = [
 
 export const MOCK_JOBS = INDIAN_OPPORTUNITIES;
 
-function getIndianOpportunities(keyword = '', location = '') {
-  const terms = `${keyword} ${location}`.toLowerCase().split(/\s+/).filter(Boolean);
-  const genericTerms = new Set(['india', 'remote', 'job', 'jobs', 'role', 'roles', 'opportunity', 'opportunities']);
-
-  return INDIAN_OPPORTUNITIES.filter((job) => {
-    const haystack = `${job.title} ${job.company} ${job.location} ${job.description} ${job.tags.join(' ')}`.toLowerCase();
-    const searchableTerms = terms.filter((term) => !genericTerms.has(term));
-    return searchableTerms.length === 0 || searchableTerms.some((term) => haystack.includes(term));
-  }).map((job) => ({
-    ...job,
-    company_logo: null,
-    excerpt: job.description.slice(0, 200) + (job.description.length > 200 ? '...' : ''),
-  }));
-}
-
 // ─── Real Job API Fetchers ───
 
 async function fetchRemotiveJobs(keyword = '', limit = 50) {
@@ -178,8 +166,10 @@ async function fetchRemotiveJobs(keyword = '', limit = 50) {
       company_logo: job.company_logo_url || null,
       location: job.candidate_required_location || 'Remote',
       job_type: job.job_type === 'full_time' ? 'Full-time' : job.job_type === 'contract' ? 'Contract' : job.job_type || 'Full-time',
+      work_mode: 'Remote',
       salary: job.salary || '',
       source: 'Remotive',
+      provider: 'Remotive',
       source_region: 'Global',
       excerpt: plainDesc.slice(0, 200) + (plainDesc.length > 200 ? '...' : ''),
       description: plainDesc,
@@ -206,8 +196,10 @@ async function fetchRemoteOKJobs() {
       company_logo: job.logo || null,
       location: job.location || 'Remote',
       job_type: 'Full-time',
+      work_mode: 'Remote',
       salary: job.salary || '',
       source: 'RemoteOK',
+      provider: 'RemoteOK',
       source_region: 'Global',
       excerpt: plainDesc.slice(0, 200) + (plainDesc.length > 200 ? '...' : ''),
       description: plainDesc,
@@ -218,9 +210,47 @@ async function fetchRemoteOKJobs() {
   });
 }
 
+async function fetchArbeitnowJobs(keyword = '') {
+  const res = await fetch('https://www.arbeitnow.com/api/job-board-api');
+  if (!res.ok) throw new Error('Arbeitnow API failed');
+  const data = await res.json();
+  const search = keyword.toLowerCase().trim();
+
+  return (data.data || []).map((job) => {
+    const plainDesc = job.description
+      ? job.description.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+      : '';
+    const tags = job.tags || [];
+    const jobTypes = job.job_types || [];
+
+    return {
+      id: `arbeitnow-${job.slug || job.url}`,
+      title: job.title || 'Unknown',
+      company: job.company_name || 'Unknown',
+      company_logo: null,
+      location: job.location || (job.remote ? 'Remote' : 'Worldwide'),
+      job_type: jobTypes[0] || (job.remote ? 'Remote' : 'Full-time'),
+      work_mode: inferWorkMode(`${job.title || ''} ${job.location || ''} ${plainDesc}`, job.remote),
+      salary: '',
+      source: 'Arbeitnow',
+      provider: 'Arbeitnow',
+      source_region: 'Global',
+      excerpt: plainDesc.slice(0, 200) + (plainDesc.length > 200 ? '...' : ''),
+      description: plainDesc,
+      apply_url: job.url || '#',
+      tags,
+      publication_date: job.created_at ? new Date(job.created_at * 1000).toISOString() : new Date().toISOString(),
+    };
+  }).filter((job) => {
+    if (!search) return true;
+    const haystack = `${job.title} ${job.company} ${job.location} ${job.description} ${job.tags.join(' ')}`.toLowerCase();
+    return haystack.includes(search);
+  });
+}
+
 async function fetchWeWorkRemotelyJobs() {
   try {
-    const res = await fetch('https://weworkremotely.com/feed', { mode: 'no-cors' });
+    await fetch('https://weworkremotely.com/feed', { mode: 'no-cors' });
     return [];
   } catch {
     return [];
@@ -266,10 +296,12 @@ async function fetchAdzunaIndiaJobs(keyword = '', location = '') {
         company_logo: null,
         location: loc,
         job_type: job.contract_type === 'contract' ? 'Contract' : 'Full-time',
+        work_mode: inferWorkMode(`${title} ${loc} ${plainDesc}`),
         salary: job.salary_max
           ? `₹${(job.salary_min / 100000).toFixed(1)}L – ₹${(job.salary_max / 100000).toFixed(1)}L`
           : '',
         source: 'Adzuna India',
+        provider: 'Adzuna',
         source_region: 'India',
         excerpt: plainDesc.slice(0, 200) + (plainDesc.length > 200 ? '...' : ''),
         description: plainDesc,
@@ -300,12 +332,13 @@ async function fetchRemotiveIndiaJobs(keyword = '') {
   }
 }
 
-async function fetchRealJobs(keyword = '', location = '', filters = {}) {
+export async function fetchRealJobs(keyword = '', location = '', filters = {}) {
   const isIndiaSearch = location.toLowerCase().includes('india') || keyword.toLowerCase().includes('india');
 
   const results = await Promise.allSettled([
     fetchRemotiveJobs(keyword),
     fetchRemoteOKJobs(),
+    fetchArbeitnowJobs(keyword),
     fetchWeWorkRemotelyJobs(),
     // Always fetch Indian jobs when location=India or keyword contains India
     ...(isIndiaSearch ? [
@@ -321,10 +354,6 @@ async function fetchRealJobs(keyword = '', location = '', filters = {}) {
   for (const r of results) {
     if (r.status === 'fulfilled') allJobs = allJobs.concat(r.value);
     else console.warn('Job source failed:', r.reason);
-  }
-
-  if (isIndiaSearch) {
-    allJobs = allJobs.concat(getIndianOpportunities(keyword, location));
   }
 
   if (allJobs.length === 0 && results.every(r => r.status === 'rejected')) {
@@ -378,32 +407,14 @@ async function fetchRealJobs(keyword = '', location = '', filters = {}) {
     return true;
   });
 
-  return allJobs;
+  const checkedAt = new Date().toISOString();
+  return allJobs.map((job) => ({ ...job, last_checked_at: job.last_checked_at || checkedAt }));
 }
 
 // ─── Mock API Client ───
 
 export const apiClient = async (endpoint, options = {}) => {
   const token = localStorage.getItem('smarthire_token');
-
-  if (endpoint === '/auth/login') {
-    const { username, password } = options.body || {};
-    if (!username || !password) throw new Error('Username and password required');
-    const mockToken = 'mock_jwt_' + Date.now();
-    return { access_token: mockToken, token_type: 'bearer' };
-  }
-
-  if (endpoint === '/auth/signup') {
-    const { username, email, password } = options.body || {};
-    if (!username || !email || !password) throw new Error('All fields required');
-    const mockToken = 'mock_jwt_' + Date.now();
-    return { access_token: mockToken, token_type: 'bearer' };
-  }
-
-  if (endpoint === '/auth/me') {
-    if (!token) throw new Error('Not authenticated');
-    return { username: 'demouser', email: 'demo@smarthire.ai', id: 'user-1' };
-  }
 
   const url = endpoint.startsWith('http') ? endpoint : `${BASE_URL}${endpoint}`;
   const headers = {
@@ -427,8 +438,15 @@ export const apiClient = async (endpoint, options = {}) => {
   });
 
   if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`API request failed (${response.status}): ${errorText}`);
+    let message = `API request failed (${response.status})`;
+    try {
+      const data = await response.clone().json();
+      message = data?.detail || data?.message || message;
+    } catch {
+      const errorText = await response.text();
+      if (errorText) message = errorText;
+    }
+    throw new Error(message);
   }
 
   if (response.status === 204 || response.headers.get('Content-Length') === '0') {

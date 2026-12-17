@@ -11,6 +11,7 @@ class Settings(BaseSettings):
     PROJECT_NAME: str = "SmartHire AI"
     VERSION: str = "1.0.0"
     API_V1_STR: str = "/api"
+    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development")
     
     # MongoDB Config
     MONGO_URI: str = os.getenv("MONGO_URI", "mongodb://localhost:27017")
@@ -19,6 +20,7 @@ class Settings(BaseSettings):
     # Security & AI
     SECRET_KEY: str = os.getenv("SECRET_KEY", "your-secret-key-here-change-in-production")
     OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")
+    OPENAI_MODEL: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     
     # Job API Keys
     JSEARCH_API_KEY: str = os.getenv("JSEARCH_API_KEY", "")
@@ -34,3 +36,6 @@ class Settings(BaseSettings):
         env_file_encoding = "utf-8"
 
 settings = Settings()
+
+if settings.ENVIRONMENT.lower() == "production" and settings.SECRET_KEY == "your-secret-key-here-change-in-production":
+    raise ValueError("SECRET_KEY must be set in production.")

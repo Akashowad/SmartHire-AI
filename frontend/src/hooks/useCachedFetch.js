@@ -32,7 +32,7 @@ function setCached(url, data) {
   }
 }
 
-export function useCachedFetch(fetcher, deps = []) {
+export function useCachedFetch(fetcher) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);

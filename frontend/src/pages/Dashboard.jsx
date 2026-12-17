@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { BriefcaseBusiness, CalendarDays, IndianRupee, MapPin, RotateCcw, Search, SlidersHorizontal } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import JobCard from '../components/JobCard';
 import UploadModal from '../components/UploadModal';
 import ApplicationAssistant from '../components/ApplicationAssistant';
 import { apiClient } from '../api';
+import { calculateMatchScore } from '../utils/matchingEngine';
 
 const jobTypeOptions = [
   { value: '', label: 'Any type' },
@@ -28,13 +29,46 @@ const sortOptions = [
   { value: 'company', label: 'Company A-Z' },
 ];
 
-const popularLocations = ['Remote', 'India', 'United States', 'Europe', 'Worldwide', 'Bengaluru', 'Delhi', 'Mumbai'];
+const popularLocations = ['Remote', 'India', 'Bengaluru', 'Bangalore', 'Delhi', 'Mumbai', 'Hyderabad', 'Pune', 'Chennai', 'Kolkata', 'Jaipur', 'Ahmedabad', 'Noida'];
+const careerLevelOptions = [
+  { value: '', label: 'All experience levels' },
+  { value: 'internship', label: 'Internships' },
+  { value: 'graduate', label: 'Graduate / trainee' },
+  { value: 'no-experience', label: 'No experience required' },
+];
+const workModeOptions = [
+  { value: '', label: 'Any work mode' },
+  { value: 'remote', label: 'Remote' },
+  { value: 'hybrid', label: 'Hybrid' },
+  { value: 'on-site', label: 'On-site' },
+];
+
+function getWorkMode(job) {
+  const explicit = String(job.work_mode || '').toLowerCase();
+  if (['remote', 'hybrid', 'on-site'].includes(explicit)) return explicit;
+  if (explicit === 'onsite') return 'on-site';
+  const text = `${job.title || ''} ${job.location || ''} ${job.job_type || ''}`.toLowerCase();
+  if (/\bhybrid\b/.test(text)) return 'hybrid';
+  if (/\b(remote|work from home|work-from-home|wfh)\b/.test(text)) return 'remote';
+  if (/\b(on[ -]?site|in[ -]?office|office[ -]?based)\b/.test(text)) return 'on-site';
+  return '';
+}
+
+function matchesCareerLevel(job, level) {
+  if (!level) return true;
+  const role = `${job.title || ''} ${job.category || ''} ${job.job_type || ''}`.toLowerCase();
+  const text = `${role} ${job.description || ''} ${job.excerpt || ''}`;
+  if (level === 'internship') return /\b(intern(ship)?|co[ -]?op|placement student)\b/.test(role);
+  if (level === 'graduate') return /\b(graduate|new grad|campus hire|trainee|apprentice)\b/.test(role);
+  return /\b(no|without|zero|0)\s+(?:prior\s+)?experience\b|\b0\s*[-–]\s*1\s+years?\b|\b(entry[ -]?level|fresher)\b/.test(text);
+}
 
 export default function Dashboard() {
   const {
     jobs,
     fetchJobs,
     resumeData,
+    updateResume,
     clearResume,
     applications,
     fetchApplications,
@@ -43,20 +77,53 @@ export default function Dashboard() {
   } = useApp();
 
   const [selectedJob, setSelectedJob] = useState(null);
-  const [keyword, setKeyword] = useState(resumeData?.extracted_skills?.[0] || '');
+  const [keyword, setKeyword] = useState('');
   const [location, setLocation] = useState('');
   const [jobType, setJobType] = useState('');
   const [datePosted, setDatePosted] = useState('');
   const [minSalary, setMinSalary] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('');
+  const [careerLevel, setCareerLevel] = useState('');
+  const [workMode, setWorkMode] = useState('');
   const [sortBy, setSortBy] = useState('match');
   const [isApplyingAll, setIsApplyingAll] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [profileSkillsDraft, setProfileSkillsDraft] = useState('');
+  const [profileIsFresherDraft, setProfileIsFresherDraft] = useState(true);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState('');
 
   useEffect(() => {
     if (resumeData) {
-      fetchJobs(keyword, location, { jobType, datePosted, minSalary });
+      // Fetch broadly, then let the full resume determine ranking across roles.
+      fetchJobs('', location, { jobType, datePosted, minSalary });
       fetchApplications();
     }
   }, [resumeData?.id]);
+
+  const analyzedJobs = useMemo(() => {
+    const signature = (job) => [job.title, job.company, job.location]
+      .map((part) => String(part || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim())
+      .join('|');
+    const groups = new Map();
+    jobs.forEach((job) => {
+      const key = signature(job);
+      if (!job.title || !job.company || !job.location) return;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(job);
+    });
+
+    return jobs.map((job) => {
+      const copies = groups.get(signature(job)) || [];
+      const duplicateSources = [...new Set(copies.filter((copy) => copy.id !== job.id).map((copy) => copy.source).filter(Boolean))];
+      return {
+        ...job,
+        duplicateCount: Math.max(0, copies.length - 1),
+        duplicateSources,
+        matchResult: calculateMatchScore(resumeData, job),
+      };
+    });
+  }, [jobs, resumeData]);
 
   const runSearch = (nextKeyword = keyword, nextLocation = location) => {
     fetchJobs(nextKeyword.trim(), nextLocation.trim(), { jobType, datePosted, minSalary });
@@ -68,14 +135,16 @@ export default function Dashboard() {
   };
 
   const handleClearSearch = () => {
-    const defaultKeyword = resumeData?.extracted_skills?.[0] || '';
-    setKeyword(defaultKeyword);
+    setKeyword('');
     setLocation('');
     setJobType('');
     setDatePosted('');
     setMinSalary('');
+    setSourceFilter('');
+    setCareerLevel('');
+    setWorkMode('');
     setSortBy('match');
-    fetchJobs(defaultKeyword, '', {});
+    fetchJobs('', '', {});
   };
 
   const handleSkillSearch = (skill) => {
@@ -83,9 +152,35 @@ export default function Dashboard() {
     runSearch(skill, location);
   };
 
+  const startProfileEdit = () => {
+    setProfileSkillsDraft((resumeData.extracted_skills || []).join(', '));
+    setProfileIsFresherDraft(Boolean(resumeData.is_fresher || resumeData.career_stage === 'fresher'));
+    setProfileError('');
+    setEditingProfile(true);
+  };
+
+  const saveProfile = async (event) => {
+    event.preventDefault();
+    const extracted_skills = [...new Set(profileSkillsDraft.split(',').map((skill) => skill.trim()).filter(Boolean))];
+    setProfileSaving(true);
+    setProfileError('');
+    try {
+      const updated = await apiClient(`/resumes/${encodeURIComponent(resumeData.id)}`, {
+        method: 'PATCH',
+        body: { extracted_skills, is_fresher: profileIsFresherDraft },
+      });
+      updateResume(updated);
+      setEditingProfile(false);
+    } catch (err) {
+      setProfileError(err.message || 'Could not save profile changes.');
+    } finally {
+      setProfileSaving(false);
+    }
+  };
+
   const handleAutoApplyAll = async () => {
     const appliedIds = new Set(applications.map((a) => a.job_id));
-    const toApply = jobs.filter((j) => !appliedIds.has(j.id)).slice(0, 3);
+    const toApply = sortedJobs.filter((j) => !appliedIds.has(j.id)).slice(0, 3);
 
     if (toApply.length === 0) return;
 
@@ -105,7 +200,14 @@ export default function Dashboard() {
     return <UploadModal />;
   }
 
-  const sortedJobs = [...jobs].sort((a, b) => {
+  const availableSources = [...new Set(analyzedJobs.map((job) => job.source).filter(Boolean))].sort();
+  const sourceFilteredJobs = sourceFilter
+    ? analyzedJobs.filter((job) => job.source === sourceFilter)
+    : analyzedJobs;
+  const careerFilteredJobs = sourceFilteredJobs
+    .filter((job) => matchesCareerLevel(job, careerLevel))
+    .filter((job) => !workMode || getWorkMode(job) === workMode);
+  const sortedJobs = [...careerFilteredJobs].sort((a, b) => {
     if (sortBy === 'newest') {
       return new Date(b.publication_date || 0) - new Date(a.publication_date || 0);
     }
@@ -119,47 +221,72 @@ export default function Dashboard() {
     if (sortBy === 'company') {
       return String(a.company || '').localeCompare(String(b.company || ''));
     }
-    return 0;
+    return b.matchResult.match_percentage - a.matchResult.match_percentage;
   });
 
   const skillSuggestions = (resumeData?.extracted_skills || []).slice(0, 8);
-  const activeFilterCount = [keyword, location, jobType, datePosted, minSalary].filter(Boolean).length;
+  const activeFilterCount = [keyword, location, jobType, datePosted, minSalary, sourceFilter, careerLevel, workMode].filter(Boolean).length;
 
   return (
     <div className="animate-fade-in dashboard-grid">
-      <aside className="sidebar">
+      {resumeData && <aside className="sidebar">
         <div className="glass-panel profile-section">
           <div className="flex-between mb-2">
             <h3 style={{ fontSize: '1.2rem', fontWeight: 700 }}>AI Profile</h3>
-            <button onClick={clearResume} className="btn btn-secondary btn-sm">Reset</button>
+            <div style={{ display: 'flex', gap: '0.4rem' }}>
+              <button onClick={editingProfile ? () => setEditingProfile(false) : startProfileEdit} className="btn btn-secondary btn-sm">
+                {editingProfile ? 'Cancel' : 'Edit'}
+              </button>
+              <button onClick={clearResume} className="btn btn-secondary btn-sm">Reset</button>
+            </div>
           </div>
           <p className="text-secondary" style={{ fontSize: '0.9rem' }}>{resumeData.original_filename}</p>
 
-          <div className="mt-2 flex-col gap-1">
-            <h4 className="text-muted" style={{ fontSize: '0.75rem', textTransform: 'uppercase' }}>Extracted Skills</h4>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-              {skillSuggestions.map((skill) => (
-                <button key={skill} className="skill-chip" type="button" onClick={() => handleSkillSearch(skill)}>
-                  {skill}
-                </button>
-              ))}
-            </div>
-          </div>
+          {editingProfile ? (
+            <form className="profile-edit-form" onSubmit={saveProfile}>
+              <label>
+                <span>Skills, separated by commas</span>
+                <textarea rows={4} value={profileSkillsDraft} onChange={(e) => setProfileSkillsDraft(e.target.value)} placeholder="React, Python, SQL" />
+              </label>
+              <label className="profile-fresher-toggle">
+                <input type="checkbox" checked={profileIsFresherDraft} onChange={(e) => setProfileIsFresherDraft(e.target.checked)} />
+                <span>I'm a fresher or recent graduate</span>
+              </label>
+              {profileError && <p role="alert" className="profile-edit-error">{profileError}</p>}
+              <button className="btn btn-primary btn-sm" type="submit" disabled={profileSaving}>
+                {profileSaving ? 'Saving…' : 'Save profile'}
+              </button>
+            </form>
+          ) : (
+            <>
+              <div className="mt-2 flex-col gap-1">
+                <h4 className="text-muted" style={{ fontSize: '0.75rem', textTransform: 'uppercase' }}>Extracted Skills</h4>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                  {skillSuggestions.map((skill) => (
+                    <button key={skill} className="skill-chip" type="button" onClick={() => handleSkillSearch(skill)}>
+                      {skill}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p className="profile-career-stage">{resumeData.is_fresher || resumeData.career_stage === 'fresher' ? 'Fresher / recent graduate profile' : 'Experienced profile'}</p>
+            </>
+          )}
         </div>
 
         <div className="glass-panel stats-section">
           <h4 className="text-muted mb-1" style={{ fontSize: '0.75rem', textTransform: 'uppercase' }}>Applications Sent</h4>
           <div className="stats-number">{applications.length}</div>
         </div>
-      </aside>
+      </aside>}
 
       <main className="flex-col gap-2">
         <header className="flex-between mb-1" style={{ flexWrap: 'wrap', gap: '1rem' }}>
           <div>
             <h2 style={{ fontSize: '1.8rem', fontWeight: 700 }}>Opportunity Feed</h2>
-            <p className="text-secondary">{jobs.length} live listings matched from remote job sources</p>
+            <p className="text-secondary">{careerFilteredJobs.length} live listings from connected job sources</p>
           </div>
-          <button
+          {resumeData && <button
             className="btn btn-primary"
             onClick={handleAutoApplyAll}
             disabled={isApplyingAll || jobs.length === 0}
@@ -167,7 +294,7 @@ export default function Dashboard() {
           >
             {isApplyingAll ? <div className="spinner" style={{ width: '14px', height: '14px' }} /> : <BriefcaseBusiness size={16} />}
             {isApplyingAll ? 'Applying...' : 'Auto-Apply Top Matches'}
-          </button>
+          </button>}
         </header>
 
         <form onSubmit={handleSearch} className="advanced-search glass-panel">
@@ -251,6 +378,34 @@ export default function Dashboard() {
             </label>
 
             <label className="filter-field">
+              <span><BriefcaseBusiness size={14} /> Source</span>
+              <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}>
+                <option value="">All sources</option>
+                {availableSources.map((source) => (
+                  <option key={source} value={source}>{source}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="filter-field">
+              <span><BriefcaseBusiness size={14} /> Career level</span>
+              <select value={careerLevel} onChange={(e) => setCareerLevel(e.target.value)}>
+                {careerLevelOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="filter-field">
+              <span><MapPin size={14} /> Work mode</span>
+              <select value={workMode} onChange={(e) => setWorkMode(e.target.value)}>
+                {workModeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
+            </label>
+
+            <label className="filter-field">
               <span><SlidersHorizontal size={14} /> Sort</span>
               <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
                 {sortOptions.map((option) => (
@@ -295,15 +450,15 @@ export default function Dashboard() {
           </div>
         ) : (
           <div className="flex-col gap-2">
-            {jobs.length === 0 ? (
+            {careerFilteredJobs.length === 0 ? (
               <div className="glass-panel text-center" style={{ padding: '4rem' }}>
                 <Search size={36} style={{ color: 'var(--text-muted)' }} />
                 <h3 className="mt-1">No matching jobs found</h3>
-                <p className="text-secondary">Try adjusting your search keywords or location filters.</p>
+                <p className="text-secondary">Try another career level or adjust your search and location filters.</p>
               </div>
             ) : (
               sortedJobs.map((job) => (
-                <JobCard key={job.id} job={job} onAssist={() => setSelectedJob(job)} />
+                <JobCard key={job.id} job={job} matchResult={job.matchResult} onAssist={() => setSelectedJob(job)} />
               ))
             )}
           </div>
@@ -314,6 +469,7 @@ export default function Dashboard() {
         <ApplicationAssistant
           job={selectedJob}
           resumeText={resumeData.text_content}
+          resumeId={resumeData.id}
           onClose={() => setSelectedJob(null)}
         />
       )}

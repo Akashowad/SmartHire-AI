@@ -1,29 +1,25 @@
 import uuid
 import logging
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from typing import List
 from app.models.schemas import MatchSchema
 from app.services.matching_service import calculate_match, extract_missing_skills
 from app.services.job_service import fetch_recent_jobs
 from app.utils.database import db
+from app.routes.auth import get_current_user
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
 @router.post("/", response_model=MatchSchema)
-async def create_match(resume_id: str, job_id: str):
+async def create_match(resume_id: str, job_id: str, current_user: dict = Depends(get_current_user)):
     """Calculates compatibility between a resume and a job listing."""
     resume = None
     if db.db is not None:
-        resume = await db.db["resumes"].find_one({"id": resume_id})
+        resume = await db.db["resumes"].find_one({"id": resume_id, "user_id": current_user["id"]})
             
     if not resume:
-        logger.warning(f"Resume {resume_id} not found in DB. Falling back to mock data.")
-        resume = {
-           "text_content": "Experienced Developer in React and Python.",
-           "extracted_skills": ["React", "Python"],
-           "user_id": "user_mock"
-        }
+        raise HTTPException(status_code=404, detail="Resume not found for this user.")
         
     try:
         all_jobs = fetch_recent_jobs()
@@ -38,7 +34,7 @@ async def create_match(resume_id: str, job_id: str):
         
         match_record = MatchSchema(
             id=str(uuid.uuid4()),
-            user_id=resume.get("user_id", "user_1"),
+            user_id=current_user["id"],
             resume_id=resume_id,
             job_id=job_id,
             match_percentage=match_percentage,
